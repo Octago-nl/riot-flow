@@ -259,6 +259,7 @@
       enemyTele: function () { tone({ type: "square", f0: 500, f1: 380, dur: 0.05, gain: 0.10 }); },
       hitPlayer: function () { tone({ type: "sawtooth", f0: 300, f1: 90, dur: 0.16, gain: 0.28 }); noise(0.08, 0.14); },
       bossWarn:  function () { tone({ type: "sawtooth", f0: 90, f1: 60, dur: 0.85, gain: 0.22 }); },
+      bossPhase2: function () { tone({ type: "sawtooth", f0: 70, f1: 340, dur: 0.4, gain: 0.3 }); stab(160, { modRatio: 3.6, modIndex: 460, gain: 0.5, dur: 0.4 }); noise(0.28, 0.28); },
       bossSlam:  function () { stab(110, { modRatio: 3, modIndex: 420, gain: 0.5, dur: 0.32 }); noise(0.26, 0.26); },
       waveClear: function () { arp([523, 659, 784], 0.06); },
       stageClear: function () { arp([523, 659, 784, 1047, 1319], 0.075); },
@@ -325,7 +326,7 @@
     score: document.getElementById("score"), best: document.getElementById("best"),
     lives: document.getElementById("lives"), stage: document.getElementById("stage"),
     hp: document.getElementById("hp"), hpbar: document.getElementById("hpbar"),
-    flowpct: document.getElementById("flowpct"), flowbar: document.getElementById("flowbar"),
+    flowpct: document.getElementById("flowpct"), flowbar: document.getElementById("flowbar"), flowtier: document.getElementById("flowtier"),
     overlay: document.getElementById("overlay"), title: document.getElementById("title"),
     tag: document.getElementById("tag"), start: document.getElementById("start"),
     shareWrap: document.getElementById("share-wrap"), share: document.getElementById("share"),
@@ -346,28 +347,81 @@
   }
 
   /* ---- sprite-atlas: abstract blocky cel-fighters (procedural shape-ops, zero bitmaps) --
-   * baseOps() draws one generic humanoid pose into a 26x34 cell; scaleOps() doubles it for
-   * the boss (52x64). clipsFor() assembles idle/walk/attackLight/attackHeavy/hitreact/grab/
-   * telegraph clips per color-set. Every fighter — player, all 4 mook archetypes, the boss —
-   * is the SAME rig re-colored + re-posed, kept deliberately abstract (no face detail, no
-   * recognizable likeness) per the trademark playbook.
+   * buildOps() draws one archetype's pose into a 48x58 cell; scaleOps() doubles it for the
+   * boss (96x116). QA (raised-bar fail, fun 0.79/eng 7.4) called out sprites drawn too small
+   * (34x44 on a 480-wide canvas) and all 4 mook archetypes reading as the same silhouette,
+   * differentiated only by flat color. Fix: (a) the on-screen draw size is now ~60-80px
+   * (BASE_DRAW_W/H below), and (b) every archetype gets a KIND_PROFILE (distinct torso
+   * width/x, head radius, leg width) PLUS kind-specific prop ops appended by
+   * appendKindProps() — a spiked mohawk read for rusher, a backpack + hand-orb read for
+   * lobber, a chest-plate read for blocker, and a body-sized riot shield read for shield —
+   * so the archetype is legible from silhouette alone, at a glance, before color even
+   * registers. clipsFor() assembles idle/walk/attackLight/attackHeavy/hitreact/grab/
+   * telegraph clips per kind+color-set. Still the SAME rig family, still deliberately
+   * abstract (no face detail, no recognizable likeness) per the trademark playbook — the
+   * differentiation is proportion + props, never a bitmap.
    */
-  function baseOps(c, pose) {
+  var KIND_PROFILE = {
+    player:  { torsoW: 20, torsoX: 12, headR: 8, legW: 7 },
+    rusher:  { torsoW: 16, torsoX: 14, headR: 7, legW: 6 },  // narrow/lean — fast & aggressive read
+    lobber:  { torsoW: 17, torsoX: 14, headR: 7, legW: 6 },  // lanky — ranged-support read
+    blocker: { torsoW: 27, torsoX: 8,  headR: 8, legW: 8 },  // wide/stocky — melee tank read
+    shield:  { torsoW: 22, torsoX: 10, headR: 8, legW: 8 },  // bulky + shield prop widens it further
+    boss:    { torsoW: 28, torsoX: 9,  headR: 10, legW: 9 }  // biggest silhouette in the cast
+  };
+  function R_(x, y, w, h, c) { return { op: "rect", x: x, y: y, w: w, h: h, c: c }; }
+  function C_(x, y, r, c) { return { op: "circle", x: x, y: y, r: r, c: c }; }
+  function P_(pts, c) { return { op: "poly", pts: pts, c: c }; }
+  function appendKindProps(ops, kind, c, pose, prof) {
+    var lean = pose.lean || 0, crouch = pose.crouch || 0, armFwd = pose.armFwd || 0;
+    if (kind === "rusher") {
+      // spiked mohawk — 3 triangles racking up off the skull, the "aggressive rusher" tell.
+      var hx = 22 + lean, hy = 12 + crouch - prof.headR;
+      ops.push(P_([[hx - 6, hy], [hx - 2, hy - 9], [hx + 1, hy]], c.prop));
+      ops.push(P_([[hx - 1, hy], [hx + 3, hy - 11], [hx + 6, hy]], c.prop));
+      ops.push(P_([[hx + 4, hy], [hx + 8, hy - 8], [hx + 10, hy]], c.prop));
+    } else if (kind === "lobber") {
+      // ammo pouch on the back + a glowing orb at the throwing hand — the "ranged" tell.
+      ops.push(R_(prof.torsoX - 7 + lean, 24 + crouch, 6, 12, c.prop));
+      var tipx = prof.torsoX + prof.torsoW + lean + (armFwd > 0 ? 16 * armFwd : 5);
+      var tipy = (armFwd > 0 ? 24 : 21) + crouch + (armFwd > 0 ? 4 : 8);
+      ops.push(C_(tipx, tipy, 4, c.prop));
+    } else if (kind === "blocker") {
+      // riot chest-plate overlay — the "armored melee tank" tell.
+      ops.push(R_(prof.torsoX + 3 + lean, 23 + crouch, prof.torsoW - 6, 12, c.prop));
+    } else if (kind === "shield") {
+      // a body-sized riot shield, always up (not just on guard pose) — the unmistakable tell.
+      var sx = prof.torsoX + prof.torsoW + 3 + lean;
+      ops.push(R_(sx, 10 + crouch, 9, 38, c.torso));
+      ops.push(R_(sx + 1, 12 + crouch, 7, 6, c.prop));
+      ops.push(R_(sx + 1, 30 + crouch, 7, 4, c.prop));
+    } else if (kind === "boss") {
+      // spiked pauldrons on both shoulders — reads bigger/meaner than every mook archetype;
+      // prop color swaps per-phase (see COLORS.bossP2) for a phase-2 escalation cue.
+      ops.push(P_([[prof.torsoX - 1 + lean, 20 + crouch], [prof.torsoX - 8 + lean, 12 + crouch], [prof.torsoX + 3 + lean, 18 + crouch]], c.prop));
+      ops.push(P_([[prof.torsoX + prof.torsoW + 1 + lean, 20 + crouch], [prof.torsoX + prof.torsoW + 9 + lean, 11 + crouch], [prof.torsoX + prof.torsoW - 3 + lean, 18 + crouch]], c.prop));
+    }
+  }
+  function buildOps(kind, c, pose) {
     pose = pose || {};
     var legL = pose.legL || 0, legR = pose.legR || 0, lean = pose.lean || 0;
     var armFwd = pose.armFwd || 0, crouch = pose.crouch || 0, guard = !!pose.guard;
+    var prof = KIND_PROFILE[kind] || KIND_PROFILE.player;
+    var tw = prof.torsoW, tx = prof.torsoX, legW = prof.legW;
     var ops = [];
-    ops.push({ op: "rect", x: 8 + legL, y: 24 + crouch, w: 4, h: 10 - crouch, c: c.limb });
-    ops.push({ op: "rect", x: 14 + legR, y: 24 + crouch, w: 4, h: 10 - crouch, c: c.limb });
-    ops.push({ op: "rect", x: 7 + lean, y: 12 + crouch, w: 12, h: 13, c: c.torso });
-    ops.push({ op: "rect", x: 5 + lean, y: 13 + crouch, w: 3, h: 9, c: c.limb });
-    ops.push({ op: "circle", x: 13 + lean, y: 7 + crouch, r: 5, c: c.skin });
-    if (guard) ops.push({ op: "rect", x: 16 + lean, y: 9 + crouch, w: 6, h: 18, c: c.accent });
+    ops.push(R_(14 + legL, 40 + crouch, legW, 17 - crouch, c.limb));
+    ops.push(R_(14 + legW + 2 + legR, 40 + crouch, legW, 17 - crouch, c.limb));
+    ops.push(R_(tx - 3 + lean, 21 + crouch, 5, 16, c.limb));           // back arm
+    ops.push(R_(tx + lean, 20 + crouch, tw, 20, c.torso));             // torso
+    ops.push(C_(22 + lean, 12 + crouch, prof.headR, c.skin));          // head
+    if (guard) ops.push(R_(tx + tw + 2 + lean, 16 + crouch, 6, 26, c.accent));
     if (armFwd > 0) {
-      ops.push({ op: "poly", pts: [[18 + lean, 13 + crouch], [18 + lean + 9 * armFwd, 15 + crouch], [18 + lean + 9 * armFwd, 20 + crouch], [18 + lean, 22 + crouch]], c: c.accent });
+      ops.push(P_([[tx + tw + lean, 21 + crouch], [tx + tw + lean + 16 * armFwd, 24 + crouch],
+        [tx + tw + lean + 16 * armFwd, 33 + crouch], [tx + tw + lean, 37 + crouch]], c.accent));
     } else {
-      ops.push({ op: "rect", x: 18 + lean, y: 13 + crouch, w: 3, h: 9, c: c.limb });
+      ops.push(R_(tx + tw + lean, 21 + crouch, 5, 16, c.limb));        // forward arm at rest
     }
+    appendKindProps(ops, kind, c, pose, prof);
     return ops;
   }
   function scaleOps(ops, s) {
@@ -380,49 +434,54 @@
       return o;
     });
   }
-  function clipsFor(c, guardUp) {
+  function clipsFor(kind, c) {
+    var guardUp = kind === "blocker";
     return {
-      idle: [baseOps(c, { guard: guardUp })],
+      idle: [buildOps(kind, c, { guard: guardUp })],
       walk: [
-        baseOps(c, { legL: -2, legR: 2, guard: guardUp }), baseOps(c, { guard: guardUp }),
-        baseOps(c, { legL: 2, legR: -2, guard: guardUp }), baseOps(c, { guard: guardUp })
+        buildOps(kind, c, { legL: -2, legR: 2, guard: guardUp }), buildOps(kind, c, { guard: guardUp }),
+        buildOps(kind, c, { legL: 2, legR: -2, guard: guardUp }), buildOps(kind, c, { guard: guardUp })
       ],
-      attackLight: [baseOps(c, { armFwd: 0.3, lean: 1 }), baseOps(c, { armFwd: 1, lean: 2 }), baseOps(c, { armFwd: 0.4, lean: 1 })],
-      attackHeavy: [baseOps(c, { armFwd: 0.1, lean: -1, crouch: 1 }), baseOps(c, { armFwd: 1.3, lean: 3 }), baseOps(c, { armFwd: 0.6, lean: 1 })],
-      hitreact: [baseOps(c, { lean: -3 }), baseOps(c, { lean: -1 })],
-      grab: [baseOps(c, { armFwd: 0.8, lean: 1 }), baseOps(c, { armFwd: 1, lean: 2, crouch: 1 })],
-      telegraph: [baseOps(c, { crouch: 1, lean: -1, guard: guardUp }), baseOps(c, { crouch: 2, lean: -2, guard: guardUp })]
+      attackLight: [buildOps(kind, c, { armFwd: 0.3, lean: 1 }), buildOps(kind, c, { armFwd: 1, lean: 2 }), buildOps(kind, c, { armFwd: 0.4, lean: 1 })],
+      attackHeavy: [buildOps(kind, c, { armFwd: 0.1, lean: -1, crouch: 1 }), buildOps(kind, c, { armFwd: 1.3, lean: 3 }), buildOps(kind, c, { armFwd: 0.6, lean: 1 })],
+      hitreact: [buildOps(kind, c, { lean: -3 }), buildOps(kind, c, { lean: -1 })],
+      grab: [buildOps(kind, c, { armFwd: 0.8, lean: 1 }), buildOps(kind, c, { armFwd: 1, lean: 2, crouch: 1 })],
+      telegraph: [buildOps(kind, c, { crouch: 1, lean: -1, guard: guardUp }), buildOps(kind, c, { crouch: 2, lean: -2, guard: guardUp })]
     };
   }
   // palette indices into GENESIS: 0 void,1 ink,2 cyan,3 boldCyan,4 magenta,5 boldMagenta,
   // 6 crimson,7 boldCrimson,8 gold,9 boldGold,10 violet,11 boldViolet
   var COLORS = {
-    player:  { skin: 1, torso: 3, limb: 2, accent: 9 },
-    rusher:  { skin: 1, torso: 7, limb: 6, accent: 5 },
-    lobber:  { skin: 1, torso: 11, limb: 10, accent: 9 },
-    blocker: { skin: 1, torso: 5, limb: 4, accent: 1 },
-    shield:  { skin: 1, torso: 6, limb: 7, accent: 3 },
-    bossP1:  { skin: 1, torso: 10, limb: 11, accent: 9 },
-    bossP2:  { skin: 1, torso: 6, limb: 7, accent: 9 }
+    player:  { skin: 1, torso: 3, limb: 2, accent: 9, prop: 9 },
+    rusher:  { skin: 1, torso: 7, limb: 6, accent: 5, prop: 8 },   // crimson body, gold mohawk
+    lobber:  { skin: 1, torso: 11, limb: 10, accent: 9, prop: 2 }, // violet body, cyan orb glow
+    blocker: { skin: 1, torso: 5, limb: 4, accent: 1, prop: 9 },  // magenta body, gold plate
+    shield:  { skin: 1, torso: 6, limb: 7, accent: 3, prop: 8 },  // crimson body, gold shield trim
+    bossP1:  { skin: 1, torso: 10, limb: 11, accent: 9, prop: 9 },
+    bossP2:  { skin: 1, torso: 6, limb: 7, accent: 9, prop: 6 }   // phase-2: prop swaps to crimson (angrier spikes)
   };
-  var CELL = { w: 26, h: 34 }, BOSS_CELL = { w: 52, h: 64 };
+  var CELL = { w: 48, h: 58 }, BOSS_CELL = { w: 96, h: 116 };
   var ATLAS = {
-    player: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor(COLORS.player, false) }),
-    rusher: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor(COLORS.rusher, false) }),
-    lobber: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor(COLORS.lobber, false) }),
-    blocker: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor(COLORS.blocker, true) }),
-    shield: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor(COLORS.shield, true) })
+    player: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor("player", COLORS.player) }),
+    rusher: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor("rusher", COLORS.rusher) }),
+    lobber: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor("lobber", COLORS.lobber) }),
+    blocker: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor("blocker", COLORS.blocker) }),
+    shield: makeAtlas({ cell: CELL, palette: GENESIS, clips: clipsFor("shield", COLORS.shield) })
   };
   function bossClips(c) {
-    var base = clipsFor(c, false), out = {};
+    var base = clipsFor("boss", c), out = {};
     Object.keys(base).forEach(function (name) { out[name] = base[name].map(function (f) { return scaleOps(f, 2); }); });
-    out.slam = [scaleOps(baseOps(c, { crouch: 2, lean: -2 }), 2), scaleOps(baseOps(c, { armFwd: 1.5, lean: 4 }), 2)];
+    out.slam = [scaleOps(buildOps("boss", c, { crouch: 2, lean: -2 }), 2), scaleOps(buildOps("boss", c, { armFwd: 1.5, lean: 4 }), 2)];
     return out;
   }
   var BOSS_ATLAS = { p1: makeAtlas({ cell: BOSS_CELL, palette: GENESIS, clips: bossClips(COLORS.bossP1) }),
     p2: makeAtlas({ cell: BOSS_CELL, palette: GENESIS, clips: bossClips(COLORS.bossP2) }) };
 
-  var BASE_DRAW_W = 34, BASE_DRAW_H = 44, BOSS_DRAW_W = 68, BOSS_DRAW_H = 88;
+  // Draw size (the #1 QA fix): mooks/player were 34x44 on a 480px canvas — bumped to 62x78
+  // (well within the 55-65px target band), boss to 124x156. Pure presentation: hitboxes for
+  // reach/telegraph/hazard checks all live in world-space distances (LIGHT_REACH_X etc.,
+  // RUSH_TRIGGER_X etc.) and are untouched by this — only how big we DRAW the actor changed.
+  var BASE_DRAW_W = 62, BASE_DRAW_H = 78, BOSS_DRAW_W = 124, BOSS_DRAW_H = 156;
   function laneScale(y) { return 0.72 + clamp(y, 0, 1) * 0.4; }
   function footY(y) { return STREET_TOP + clamp(y, 0, 1) * (STREET_BOTTOM - STREET_TOP); }
 
@@ -529,6 +588,7 @@
   /* ---- state ------------------------------------------------------------------------------ */
   var S = null;
   var particles = [], shake = 0, enemies = [], projectiles = [], hazards = [];
+  var floatingTexts = [], shockwaves = [];
   var _hazardId = 0, _enemyId = 0;
 
   function spawnDust(x, y, n, col) { if (reduce) return; for (var i = 0; i < n; i++) particles.push({ x: x, y: y, vx: (Math.random() - 0.5) * 90, vy: -Math.random() * 60 - 10, t: 1, s: 2 + Math.random() * 3, col: col || "#8f86c9" }); }
@@ -542,8 +602,57 @@
     if (shake > 0) shake = Math.max(0, shake - dt * 2.4);
   }
 
+  /* ---- floating damage numbers / hit callouts (fix #3) ----------------------------------
+   * QA: "combat feedback beyond particles/hit-flash is thin — currently only in the
+   * screen-reader announce() channel." These are sighted-player-facing text on the canvas;
+   * the announce()/a11y-status channel is untouched (still fires in parallel, unchanged).
+   * Respect prefers-reduced-motion by killing the float-up velocity (still shown, just
+   * static+fade) rather than suppressing the feedback entirely — reduced-motion players
+   * still deserve on-hit feedback beyond the screen-reader channel.
+   */
+  function spawnDamageText(x, y, text, col, big) {
+    floatingTexts.push({ x: x, y: y, t: 1, vy: reduce ? 0 : -46, text: text, col: col || "#f5e6ff", size: big ? 20 : 14 });
+  }
+  function updateFloatingTexts(dt) {
+    for (var i = floatingTexts.length - 1; i >= 0; i--) {
+      var t = floatingTexts[i]; t.t -= dt * 1.1;
+      if (t.t <= 0) { floatingTexts.splice(i, 1); continue; }
+      t.y += t.vy * dt; t.vy += 40 * dt;
+    }
+  }
+  function drawFloatingTexts() {
+    if (!floatingTexts.length) return;
+    ctx.save(); ctx.textAlign = "center"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(5,2,20,0.85)";
+    for (var i = 0; i < floatingTexts.length; i++) {
+      var t = floatingTexts[i];
+      ctx.globalAlpha = clamp(t.t, 0, 1); ctx.font = "700 " + t.size + "px ui-monospace, Menlo, monospace";
+      ctx.fillStyle = t.col;
+      ctx.strokeText(t.text, t.x, t.y); ctx.fillText(t.text, t.x, t.y);
+    }
+    ctx.restore();
+  }
+
+  /* ---- FLOW-burst shockwave ring (fix #4) — a dedicated big moment beyond the soft radial
+   * tint: an expanding stroked ring layered on top of the existing hit-stop + comboFlash
+   * (neither of which is modified — this is purely an additional visual). Suppressed under
+   * prefers-reduced-motion (same convention as spawnBurst above).
+   */
+  function spawnShockwave(x, y, col) {
+    if (reduce) return; shockwaves.push({ x: x, y: y, t: 0, dur: 0.5, col: col || HOUSE.gold });
+  }
+  function updateShockwaves(dt) {
+    for (var i = shockwaves.length - 1; i >= 0; i--) { var sw = shockwaves[i]; sw.t += dt; if (sw.t >= sw.dur) shockwaves.splice(i, 1); }
+  }
+  function drawShockwaves() {
+    for (var i = 0; i < shockwaves.length; i++) {
+      var sw = shockwaves[i], p = clamp(sw.t / sw.dur, 0, 1), r = 10 + p * 150;
+      ctx.save(); ctx.globalAlpha = (1 - p) * 0.85; ctx.strokeStyle = sw.col; ctx.lineWidth = 7 * (1 - p * 0.7);
+      ctx.beginPath(); ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+  }
+
   function newRun() {
-    enemies = []; projectiles = []; hazards = []; particles = []; shake = 0;
+    enemies = []; projectiles = []; hazards = []; particles = []; floatingTexts = []; shockwaves = []; shake = 0;
     parallax.reset();
   }
 
@@ -556,7 +665,7 @@
       attack: { type: null, phase: null, t: 0, resolved: false }, hitstunT: 0,
       grab: { holding: null }, flow: 0, flowReady: false,
       invulnT: 0, hitFlash: 0, comboFlash: 0, lastSig: "", startTs: Date.now(), last: performance.now(),
-      hitStopT: 0, warnT: 0
+      hitStopT: 0, warnT: 0, bossFlashT: 0
     };
     newRun();
     playerAnim = makeAnimator(ATLAS.player, { clip: "idle", fps: 7 });
@@ -721,6 +830,8 @@
     S.hitStopT = Math.max(S.hitStopT, 0.12);
     S.comboFlash = 1; shake = Math.max(shake, 0.5);
     spawnBurst(S.px, footY(S.py) - 30, 30, HOUSE.gold);
+    spawnShockwave(S.px, footY(S.py) - 30, HOUSE.gold);              // fix #4: dedicated big moment
+    if (hit > 0) spawnDamageText(S.px, footY(S.py) - 70, "FLOW BURST", HOUSE.gold, true);
     Sound.play("flowBurst"); haptic([20, 30, 20, 30, 40]);
     announce("Flow burst! " + hit + " enemies hit.");
     emit("quest_progress", 1, "count", { step: "flow_burst" });
@@ -738,6 +849,7 @@
       Sound.play("blocked");
       e.worldX += (S.facing === 1 ? 6 : -6);
       spawnDust(e.worldX - S.dist, footY(e.laneY) - 20, 4, HOUSE.dim);
+      spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 44, "BLOCKED", HOUSE.dim);   // fix #3
       return false;
     }
     e.hp -= dmg;
@@ -748,9 +860,11 @@
       addScore(bonus * flowTierMult());
       if (e.boss) { Sound.play("bossDown"); S.hitStopT = Math.max(S.hitStopT, 0.1); }
       spawnBurst(e.worldX - S.dist, footY(e.laneY) - 20, 16, opts.hazard ? HOUSE.gold : HOUSE.crimson);
+      spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 44, e.boss ? "BOSS DOWN!" : "-" + dmg, HOUSE.gold, !!e.boss); // fix #3
     } else {
       e.state = "staggered"; e.stateT = guardBreak ? GUARDBREAK_STAGGER_T : STAGGER_T;
       spawnDust(e.worldX - S.dist, footY(e.laneY) - 20, 6, HOUSE.magenta);
+      spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 44, "-" + dmg, guardBreak ? HOUSE.gold : "#f5e6ff"); // fix #3
       if (e.anim) e.anim.setClip("hitreact", { resetFrame: true });
     }
     return true;
@@ -783,6 +897,7 @@
     S.invulnT = HIT_INVULN_T; S.hitstunT = HITSTUN_T; S.hitFlash = 1; shake = Math.max(shake, 0.4);
     if (S.grab.holding) { S.grab.holding.state = "walk"; S.grab.holding = null; }
     spawnBurst(S.px, footY(S.py) - 24, 12, HOUSE.crimson);
+    spawnDamageText(S.px, footY(S.py) - 50, "-" + dmg, HOUSE.crimson);  // fix #3 (both directions of combat now readable)
     Sound.play("hitPlayer"); haptic([16, 24]);
     if (playerAnim) playerAnim.setClip("hitreact", { resetFrame: true });
     if (S.hp <= 0) { S.hp = 0; loseLife(); }
@@ -871,8 +986,13 @@
     }
     if (e.hp <= e.maxHp / 2 && e.phase === 1) {
       e.phase = 2; e.anim = makeAnimator(BOSS_ATLAS.p2, { clip: e.anim ? e.anim.clip() : "walk", fps: 7 });
-      spawnBurst(e.worldX - S.dist, footY(e.laneY) - 40, 20, HOUSE.crimson);
-      Sound.play("bossWarn"); haptic([20, 30, 20]);
+      // fix #6: phase-2 escalation cue beyond the palette swap — entrance flash + bigger shake
+      // + a distinct FM sting (bossPhase2, not the recycled bossWarn/telegraph tone).
+      spawnBurst(e.worldX - S.dist, footY(e.laneY) - 40, 24, HOUSE.crimson);
+      spawnShockwave(e.worldX - S.dist, footY(e.laneY) - 40, HOUSE.crimson);
+      spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 80, "ENRAGED!", HOUSE.crimson, true);
+      S.bossFlashT = 1; shake = Math.max(shake, 0.8);
+      Sound.play("bossPhase2"); haptic([20, 30, 20, 40]);
       announce("The boss is enraged.");
     }
   }
@@ -885,6 +1005,7 @@
         e.hp = 0; e.dead = true; e.state = "dead"; e.deathT = DEATH_FADE_T;
         addScore(50 * flowTierMult()); gainFlow(FLOW_GAIN.hazard);
         spawnBurst(e.worldX - S.dist, footY(e.laneY) - 20, 22, HOUSE.gold);
+        spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 44, "HAZARD!", HOUSE.gold, true); // fix #3
         Sound.play("hazardKill"); haptic([14, 24, 14]);
         emit("quest_progress", 1, "count", { step: "hazard_kill", kind: hz.kind });
         announce("Hazard takedown!");
@@ -910,8 +1031,10 @@
           e.hp = 0; e.dead = true; e.state = "dead"; e.deathT = DEATH_FADE_T;
           addScore(20 * flowTierMult());
           spawnBurst(e.worldX - S.dist, footY(e.laneY) - 20, 14, HOUSE.crimson);
+          spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 44, "-" + THROW_DAMAGE, HOUSE.crimson); // fix #3
         } else {
           e.state = "staggered"; e.stateT = STAGGER_T;
+          spawnDamageText(e.worldX - S.dist, footY(e.laneY) - 44, "-" + THROW_DAMAGE, "#f5e6ff");     // fix #3
           if (e.anim) e.anim.setClip("hitreact", { resetFrame: true });
         }
       }
@@ -1141,7 +1264,7 @@
     drawSky(warmth);
     parallax.render(ctx, W, H);
     drawLane();
-    if (S) { drawHazards(); drawProjectiles(); drawEntities(); drawParticles(); }
+    if (S) { drawHazards(); drawProjectiles(); drawEntities(); drawParticles(); drawShockwaves(); drawFloatingTexts(); }
     ctx.restore();
 
     if (S && S.hitFlash > 0) { ctx.fillStyle = "rgba(255,42,109," + (S.hitFlash * 0.35) + ")"; ctx.fillRect(0, 0, W, H); S.hitFlash = Math.max(0, S.hitFlash - 0.05); }
@@ -1151,6 +1274,12 @@
       cg.addColorStop(0, "rgba(255,210,63,0.85)"); cg.addColorStop(1, "rgba(255,210,63,0)");
       ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H); ctx.restore();
       S.comboFlash = Math.max(0, S.comboFlash - 0.02);
+    }
+    if (S && S.bossFlashT > 0) {
+      // fix #6: boss phase-2 entrance flash — brighter/faster than the routine hit-flash so
+      // it reads as a distinct "escalation" beat, not a bigger version of getting hit.
+      ctx.fillStyle = "rgba(255,42,109," + (S.bossFlashT * 0.55) + ")"; ctx.fillRect(0, 0, W, H);
+      S.bossFlashT = Math.max(0, S.bossFlashT - 0.045);
     }
     if (S && S.warnT > 0) {
       ctx.save(); ctx.globalAlpha = 0.25 + Math.sin(performance.now() / 70) * 0.15;
@@ -1169,6 +1298,7 @@
     if (els.hpbar) { var hpPct = clamp(S.hp / S.hpMax, 0, 1); els.hpbar.style.width = (hpPct * 100) + "%"; els.hpbar.classList.toggle("low", hpPct < 0.3); }
     if (els.flowpct) els.flowpct.textContent = Math.round(S.flow) + "%";
     if (els.flowbar) { els.flowbar.style.width = clamp(S.flow, 0, 100) + "%"; els.flowbar.classList.toggle("ready", S.flowReady); }
+    if (els.flowtier) { var tier = flowTierMult(); els.flowtier.textContent = "×" + tier; els.flowtier.classList.toggle("hot", tier >= 3); } // fix #5: surface the already-computed 1x-6x score multiplier
     if (els.status) {
       var sig = S.mode + "|" + S.stage + "|" + S.lives;
       if (sig !== S.lastSig && S.mode === "play") { S.lastSig = sig; announce("Stage " + S.stage + ", " + S.lives + " lives, score " + S.score + "."); }
@@ -1221,7 +1351,7 @@
         if (S.hitStopT > 0) { S.hitStopT = Math.max(0, S.hitStopT - dt); }
         else { physics(dt); }
       }
-      updateParticles(dt);
+      updateParticles(dt); updateFloatingTexts(dt); updateShockwaves(dt);
       draw();
       if (S.mode === "play" || S.mode === "pause") requestAnimationFrame(loop);
       else requestAnimationFrame(loopIdle);
@@ -1240,7 +1370,7 @@
       if (lightEdge && (S.mode === "idle" || S.mode === "over")) { kbEdge.light = false; startGame(); if (deck) deck.frameEnd(); return; }
       if (deck) deck.frameEnd();
       kbEdge.light = false; kbEdge.heavy = false; kbEdge.grab = false; kbEdge.flow = false;
-      updateParticles(dt); draw();
+      updateParticles(dt); updateFloatingTexts(dt); updateShockwaves(dt); draw();
       if (S && (S.mode === "over" || S.mode === "idle")) requestAnimationFrame(loopIdle);
     } catch (err) { emitError((err && err.message) || err, "loopIdle"); }
   }
@@ -1276,7 +1406,7 @@
   /* ---- boot: idle attract-mode + deep-link challenge ------------------------------------------ */
   S = { mode: "idle", last: performance.now(), stage: 1, lives: LIVES_START, score: 0, hp: HP_MAX, hpMax: HP_MAX,
     flow: 0, flowReady: false, py: 0.5, px: 150, facing: 1, dist: 0, invulnT: 0, hitFlash: 0, comboFlash: 0, warnT: 0,
-    attack: { type: null }, grab: { holding: null }, locked: false, hitStopT: 0 };
+    attack: { type: null }, grab: { holding: null }, locked: false, hitStopT: 0, bossFlashT: 0 };
   newRun();
   playerAnim = makeAnimator(ATLAS.player, { clip: "idle", fps: 7 });
   if (rivalScore > 0) {
