@@ -1,0 +1,21 @@
+{
+  "slug": "riot-flow",
+  "mechanic": "side-scroll flow-combo brawler — advance a scrolling street stage fending off multiple enemies at once with light/heavy strikes and a directional grab-and-throw; landing hits without taking damage builds a FLOW meter that, once full, unleashes a free screen-clearing flow-burst with no self-damage cost and no limited-use-per-level restriction; toss a grabbed enemy into an environmental hazard zone (spike crate, live wire, ledge) for a bonus takedown instead of calling in an outside vehicle assist; co-op two-player on one stage, shared enemy pool, revive-by-proximity; each stage ends in a multi-phase boss with a telegraphed unblockable tell; escalating enemy mixes (rushers, blockers, ranged lobbers, riot-shield enemies) across stages with lives and continues",
+  "theme": "synthwave riot alley — glowing brawlers trade blows down a neon-lit back-alley strip as a parallax skyline of tenement silhouettes and flickering signage scrolls past, hazard-zone sparks lighting street-level fog under VHS bloom",
+  "juice_pack": "flow-burst",
+  "difficulty_curve": "wave→escalate",
+  "monetization_slots": [
+    "cabinet_banner",
+    "insert_coin_jar",
+    "arcade_pass_gate"
+  ],
+  "seo_target": "co-op street brawler combo game unblocked",
+  "art_shader": "riot-cel-parallax-v1",
+  "art_direction": "Bold, saturated multi-frame cel-sprite fighters (walk/strike/grab/throw/hit-react cycles) over a 4-layer parallax alley (far skyline → mid tenement facades → foreground fire-escape/hazard props → street floor), with punchy hit-stop + screenshake juice and an FM-synth bass stab on flow-burst release — keeps the cyan/magenta octagon palette but moves from flat glow-outline figures to filled, shaded character silhouettes with genuine walk-cycle animation frames.",
+  "parents": [],
+  "engine_version": "engine.current",
+  "created_confidence": "pre-traffic",
+  "source_inspiration": "Streets of Rage 2 (Sega Genesis, 1992) — side-scrolling multi-enemy combo brawling with grab/throw and co-op, abstracted",
+  "divergence": "The source's signature combo is a self-damaging limited-use special attack + a vehicle call-in assist move + grab/throw + co-op. We diverge ≥2: (1) the special (flow-burst) is earned by a clean-hit combo meter and costs NOTHING — no HP-draining special exists; (2) no vehicle/outside call-in assist at all — the unique tactical layer is instead throwing grabbed enemies into environmental hazard zones for bonus takedowns. First beat-'em-up brawler genome in the catalog — no mechanic overlap with twin-stick-arena/swarm-forge (real-time top-down survival, not a scrolling multi-enemy melee stage).",
+  "leverage": "pilot cartridge for the Scrolling brawler archetype (memory/playbooks/leverage-map.md) — Sega Genesis visual tier: window.OCTAGO_RETRO sprite.createAtlas/createAnimator (player + 4 enemy archetypes + boss, walk/attack/hit-react cycles), parallax.create (4-layer alley depth), palette.get(\"genesis\") bold-saturated ramp, audio.fmStab hit stabs + flow-burst release; controls modeled after crater-runner/thrustfall conventions."
+}

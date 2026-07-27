@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#220f52"/><stop offset="0.55" stop-color="#0b0420"/><stop offset="1" stop-color="#050213"/></linearGradient></defs>
+  <rect width="1200" height="630" fill="url(#g)"/>
+  <!-- far skyline -->
+  <g fill="#241154" opacity="0.8">
+    <rect x="0" y="330" width="180" height="180"/><rect x="140" y="290" width="90" height="220"/>
+    <rect x="980" y="310" width="220" height="200"/><rect x="900" y="270" width="90" height="240"/>
+  </g>
+  <!-- tenement facades with lit windows -->
+  <g>
+    <rect x="0" y="380" width="1200" height="130" fill="#1a0e3d"/>
+    <g fill="#ffcc33" opacity="0.55">
+      <rect x="40" y="400" width="16" height="18"/><rect x="70" y="400" width="16" height="18"/>
+      <rect x="1080" y="410" width="16" height="18"/><rect x="1110" y="440" width="16" height="18"/>
+      <rect x="200" y="440" width="16" height="18"/><rect x="960" y="400" width="16" height="18"/>
+    </g>
+  </g>
+  <!-- street floor + lane lines -->
+  <rect x="0" y="510" width="1200" height="120" fill="#0c0524"/>
+  <g stroke="#31e0ff" stroke-opacity="0.18" stroke-width="2">
+    <path d="M0 540 L1200 540 M0 570 L1200 570 M0 600 L1200 600"/>
+  </g>
+  <!-- hazard zone marker -->
+  <rect x="700" y="500" width="90" height="130" fill="#ff2a6d" opacity="0.35"/>
+  <!-- abstract brawlers (blocky, non-representational silhouettes) -->
+  <g fill="#31e0ff"><rect x="160" y="470" width="26" height="60"/><circle cx="173" cy="460" r="16"/></g>
+  <g fill="#ff2fb9"><rect x="260" y="480" width="24" height="55"/><circle cx="272" cy="470" r="14"/></g>
+  <g fill="#b967ff"><rect x="330" y="475" width="24" height="58"/><circle cx="342" cy="465" r="14"/></g>
+  <text x="80" y="150" font-family="monospace" font-size="88" fill="#fff" font-weight="700">RIOT <tspan fill="#ff2fb9">FLOW</tspan></text>
+  <text x="82" y="215" font-family="monospace" font-size="30" fill="#20e6ff">a co-op-style street brawler combo game</text>
+  <text x="82" y="580" font-family="monospace" font-size="24" fill="#8f86c9">octago.nl/riot-flow · Made with ⯃ Octagonal</text>
+</svg>
