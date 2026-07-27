@@ -100,9 +100,24 @@
     try { if (R && R.palette && R.palette.nearest) return R.palette.nearest(hex, "genesis"); } catch (e) {}
     return hex;
   }
+  // Independent reimplementation of a hex lighten/darken (same category as the Sound
+  // module below reimplementing chip-synth tones) — used ONLY if OCTAGO_RETRO.palette.shade
+  // is missing/throws, so the shaded-sprite authoring below (block()/blob()/wedge()) still
+  // gets real light/dark bands even in that fallback path, instead of silently going flat.
+  function localShade(hex, t) {
+    try {
+      var h = String(hex).replace("#", "");
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      var n = parseInt(h, 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      var amt = Math.round((t || 0) * 127);
+      r = Math.max(0, Math.min(255, r + amt)); g = Math.max(0, Math.min(255, g + amt)); b = Math.max(0, Math.min(255, b + amt));
+      function h2(v) { var s = v.toString(16); return s.length < 2 ? "0" + s : s; }
+      return "#" + h2(r) + h2(g) + h2(b);
+    } catch (e) { return hex; }
+  }
   function paletteShade(hex, t) {
     try { if (R && R.palette && R.palette.shade) return R.palette.shade(hex, t); } catch (e) {}
-    return hex;
+    return localShade(hex, t);
   }
 
   /* -- tiny local fallback sprite-atlas / animator (same ops format as retro-visual.js) --
@@ -372,54 +387,112 @@
   function R_(x, y, w, h, c) { return { op: "rect", x: x, y: y, w: w, h: h, c: c }; }
   function C_(x, y, r, c) { return { op: "circle", x: x, y: y, r: r, c: c }; }
   function P_(pts, c) { return { op: "poly", pts: pts, c: c }; }
+  function L_(x1, y1, x2, y2, c, w) { return { op: "line", x1: x1, y1: y1, x2: x2, y2: y2, c: c, w: w || 1 }; }
+  function hexOf(v) { return (typeof v === "number") ? (GENESIS[v] || "#fff") : v; }
+
+  /* ---- shaded-block authoring (THE visual fix) ------------------------------------------
+   * Root cause the audit called out: every part was ONE flat-fill op -> reads as plain
+   * vector, not 16-bit, no matter how many times OCTAGO_RETRO gets called. block()/blob()/
+   * wedge() replace that with a real cel-shaded read for every body part + prop: a dark
+   * OUTLINE pass first (legible silhouette against any backdrop), the base fill, a darker
+   * SHADOW band (lower/inner — away from the key light), and a lighter RIM-LIGHT band
+   * (upper/outer — toward the key light) — 3 real shade steps via OCTAGO_RETRO.palette.shade
+   * (paletteShade above), still 100% procedural rect/circle/poly/line ops, zero bitmaps.
+   * This is the exact technique Genesis-era cel-shaded sprites used: flat color BANDS
+   * standing in for light falloff, not a gradient fill (which the ops format can't express).
+   */
+  var SHADE_OUTLINE = -0.82, SHADE_SHADOW = -0.30, SHADE_LIGHT = 0.32, SHADE_SPEC = 0.58;
+  function block(x, y, w, h, baseHex, opts) {
+    opts = opts || {};
+    var ops = [];
+    if (opts.outline !== false) ops.push(R_(x - 1, y - 1, w + 2, h + 2, paletteShade(baseHex, SHADE_OUTLINE)));
+    ops.push(R_(x, y, w, h, baseHex));
+    if (opts.shadow !== false) {
+      var sh = h * (opts.shadowFrac == null ? 0.4 : opts.shadowFrac);
+      ops.push(R_(x, y + h - sh, w, sh, paletteShade(baseHex, SHADE_SHADOW)));
+    }
+    if (opts.light !== false) {
+      var lw = w * (opts.lightFracW == null ? 0.55 : opts.lightFracW);
+      var lh = h * (opts.lightFracH == null ? 0.34 : opts.lightFracH);
+      ops.push(R_(x, y, lw, lh, paletteShade(baseHex, SHADE_LIGHT)));
+    }
+    return ops;
+  }
+  function blob(cx, cy, r, baseHex, opts) {
+    opts = opts || {};
+    var ops = [C_(cx, cy, r + 1.2, paletteShade(baseHex, SHADE_OUTLINE)), C_(cx, cy, r, baseHex)];
+    if (opts.light !== false) ops.push(C_(cx - r * 0.32, cy - r * 0.32, r * 0.46, paletteShade(baseHex, SHADE_LIGHT)));
+    if (opts.spec !== false) ops.push(C_(cx - r * 0.42, cy - r * 0.44, r * 0.18, paletteShade(baseHex, SHADE_SPEC)));
+    return ops;
+  }
+  function wedge(pts, baseHex, opts) {
+    opts = opts || {};
+    var cx = 0, cy = 0, i;
+    for (i = 0; i < pts.length; i++) { cx += pts[i][0]; cy += pts[i][1]; }
+    cx /= pts.length; cy /= pts.length;
+    var expand = opts.expand == null ? 1.22 : opts.expand;
+    var outlinePts = pts.map(function (p) { return [cx + (p[0] - cx) * expand, cy + (p[1] - cy) * expand]; });
+    var ops = [P_(outlinePts, paletteShade(baseHex, SHADE_OUTLINE)), P_(pts, baseHex)];
+    if (opts.edge !== false) ops.push(L_(pts[0][0], pts[0][1], pts[1][0], pts[1][1], paletteShade(baseHex, SHADE_LIGHT), 1.4));
+    return ops;
+  }
+
   function appendKindProps(ops, kind, c, pose, prof) {
     var lean = pose.lean || 0, crouch = pose.crouch || 0, armFwd = pose.armFwd || 0;
     if (kind === "rusher") {
-      // spiked mohawk — 3 triangles racking up off the skull, the "aggressive rusher" tell.
+      // spiked mohawk — 3 SHADED triangles (outline+fill+lit edge each) racking up off the
+      // skull, the "aggressive rusher" tell.
       var hx = 22 + lean, hy = 12 + crouch - prof.headR;
-      ops.push(P_([[hx - 6, hy], [hx - 2, hy - 9], [hx + 1, hy]], c.prop));
-      ops.push(P_([[hx - 1, hy], [hx + 3, hy - 11], [hx + 6, hy]], c.prop));
-      ops.push(P_([[hx + 4, hy], [hx + 8, hy - 8], [hx + 10, hy]], c.prop));
+      ops.push.apply(ops, wedge([[hx - 6, hy], [hx - 2, hy - 9], [hx + 1, hy]], hexOf(c.prop)));
+      ops.push.apply(ops, wedge([[hx - 1, hy], [hx + 3, hy - 11], [hx + 6, hy]], hexOf(c.prop)));
+      ops.push.apply(ops, wedge([[hx + 4, hy], [hx + 8, hy - 8], [hx + 10, hy]], hexOf(c.prop)));
     } else if (kind === "lobber") {
-      // ammo pouch on the back + a glowing orb at the throwing hand — the "ranged" tell.
-      ops.push(R_(prof.torsoX - 7 + lean, 24 + crouch, 6, 12, c.prop));
+      // ammo pouch on the back + a glowing SHADED orb (rim-light + specular dot) at the
+      // throwing hand — the "ranged" tell.
+      ops.push.apply(ops, block(prof.torsoX - 7 + lean, 24 + crouch, 6, 12, hexOf(c.prop), { lightFracH: 0.4 }));
       var tipx = prof.torsoX + prof.torsoW + lean + (armFwd > 0 ? 16 * armFwd : 5);
       var tipy = (armFwd > 0 ? 24 : 21) + crouch + (armFwd > 0 ? 4 : 8);
-      ops.push(C_(tipx, tipy, 4, c.prop));
+      ops.push.apply(ops, blob(tipx, tipy, 4, hexOf(c.prop)));
     } else if (kind === "blocker") {
-      // riot chest-plate overlay — the "armored melee tank" tell.
-      ops.push(R_(prof.torsoX + 3 + lean, 23 + crouch, prof.torsoW - 6, 12, c.prop));
+      // riot chest-plate overlay, now with its own outline + shadow — the "armored melee
+      // tank" tell.
+      ops.push.apply(ops, block(prof.torsoX + 3 + lean, 23 + crouch, prof.torsoW - 6, 12, hexOf(c.prop)));
     } else if (kind === "shield") {
-      // a body-sized riot shield, always up (not just on guard pose) — the unmistakable tell.
+      // a body-sized riot shield, always up — 3 SHADED parts (was 1 flat rect + 2 flat
+      // trim rects) — the unmistakable tell.
       var sx = prof.torsoX + prof.torsoW + 3 + lean;
-      ops.push(R_(sx, 10 + crouch, 9, 38, c.torso));
-      ops.push(R_(sx + 1, 12 + crouch, 7, 6, c.prop));
-      ops.push(R_(sx + 1, 30 + crouch, 7, 4, c.prop));
+      ops.push.apply(ops, block(sx, 10 + crouch, 9, 38, hexOf(c.torso), { shadowFrac: 0.5 }));
+      ops.push.apply(ops, block(sx + 1, 12 + crouch, 7, 6, hexOf(c.prop), { shadow: false }));
+      ops.push.apply(ops, block(sx + 1, 30 + crouch, 7, 4, hexOf(c.prop), { shadow: false }));
     } else if (kind === "boss") {
-      // spiked pauldrons on both shoulders — reads bigger/meaner than every mook archetype;
-      // prop color swaps per-phase (see COLORS.bossP2) for a phase-2 escalation cue.
-      ops.push(P_([[prof.torsoX - 1 + lean, 20 + crouch], [prof.torsoX - 8 + lean, 12 + crouch], [prof.torsoX + 3 + lean, 18 + crouch]], c.prop));
-      ops.push(P_([[prof.torsoX + prof.torsoW + 1 + lean, 20 + crouch], [prof.torsoX + prof.torsoW + 9 + lean, 11 + crouch], [prof.torsoX + prof.torsoW - 3 + lean, 18 + crouch]], c.prop));
+      // spiked SHADED pauldrons on both shoulders — reads bigger/meaner than every mook
+      // archetype; prop color swaps per-phase (see COLORS.bossP2) for a phase-2 escalation cue.
+      ops.push.apply(ops, wedge([[prof.torsoX - 1 + lean, 20 + crouch], [prof.torsoX - 8 + lean, 12 + crouch], [prof.torsoX + 3 + lean, 18 + crouch]], hexOf(c.prop)));
+      ops.push.apply(ops, wedge([[prof.torsoX + prof.torsoW + 1 + lean, 20 + crouch], [prof.torsoX + prof.torsoW + 9 + lean, 11 + crouch], [prof.torsoX + prof.torsoW - 3 + lean, 18 + crouch]], hexOf(c.prop)));
     }
   }
   function buildOps(kind, c, pose) {
     pose = pose || {};
     var legL = pose.legL || 0, legR = pose.legR || 0, lean = pose.lean || 0;
-    var armFwd = pose.armFwd || 0, crouch = pose.crouch || 0, guard = !!pose.guard;
+    var armFwd = pose.armFwd || 0, crouch = pose.crouch || 0, guard = !!pose.guard, bob = pose.bob || 0;
     var prof = KIND_PROFILE[kind] || KIND_PROFILE.player;
     var tw = prof.torsoW, tx = prof.torsoX, legW = prof.legW;
     var ops = [];
-    ops.push(R_(14 + legL, 40 + crouch, legW, 17 - crouch, c.limb));
-    ops.push(R_(14 + legW + 2 + legR, 40 + crouch, legW, 17 - crouch, c.limb));
-    ops.push(R_(tx - 3 + lean, 21 + crouch, 5, 16, c.limb));           // back arm
-    ops.push(R_(tx + lean, 20 + crouch, tw, 20, c.torso));             // torso
-    ops.push(C_(22 + lean, 12 + crouch, prof.headR, c.skin));          // head
-    if (guard) ops.push(R_(tx + tw + 2 + lean, 16 + crouch, 6, 26, c.accent));
+    // legs — outline+base+shadow(lower, away from the light)+rim-light(upper/outer edge).
+    ops.push.apply(ops, block(14 + legL, 40 + crouch, legW, 17 - crouch, hexOf(c.limb), { shadowFrac: 0.45, lightFracH: 0.28 }));
+    ops.push.apply(ops, block(14 + legW + 2 + legR, 40 + crouch, legW, 17 - crouch, hexOf(c.limb), { shadowFrac: 0.55, lightFracH: 0.2 }));
+    // back arm — sits behind the torso: no rim-light of its own, deeper shadow band.
+    ops.push.apply(ops, block(tx - 3 + lean, 21 + crouch + bob, 5, 16, hexOf(c.limb), { light: false, shadowFrac: 0.6 }));
+    // torso — the single biggest read; full 3-step shade, wide rim-light along the lit edge.
+    ops.push.apply(ops, block(tx + lean, 20 + crouch + bob, tw, 20, hexOf(c.torso), { shadowFrac: 0.42, lightFracW: 0.6, lightFracH: 0.36 }));
+    // head — outline+base+rim-light+a small specular dot (the "glossy cel-shaded" tell).
+    ops.push.apply(ops, blob(22 + lean, 12 + crouch + bob, prof.headR, hexOf(c.skin)));
+    if (guard) ops.push.apply(ops, block(tx + tw + 2 + lean, 16 + crouch, 6, 26, hexOf(c.accent), { shadowFrac: 0.5 }));
     if (armFwd > 0) {
-      ops.push(P_([[tx + tw + lean, 21 + crouch], [tx + tw + lean + 16 * armFwd, 24 + crouch],
-        [tx + tw + lean + 16 * armFwd, 33 + crouch], [tx + tw + lean, 37 + crouch]], c.accent));
+      ops.push.apply(ops, wedge([[tx + tw + lean, 21 + crouch], [tx + tw + lean + 16 * armFwd, 24 + crouch],
+        [tx + tw + lean + 16 * armFwd, 33 + crouch], [tx + tw + lean, 37 + crouch]], hexOf(c.accent), { expand: 1.12 }));
     } else {
-      ops.push(R_(tx + tw + lean, 21 + crouch, 5, 16, c.limb));        // forward arm at rest
+      ops.push.apply(ops, block(tx + tw + lean, 21 + crouch, 5, 16, hexOf(c.limb), { shadowFrac: 0.35, lightFracH: 0.3 })); // forward arm at rest, lit
     }
     appendKindProps(ops, kind, c, pose, prof);
     return ops;
@@ -439,8 +512,8 @@
     return {
       idle: [buildOps(kind, c, { guard: guardUp })],
       walk: [
-        buildOps(kind, c, { legL: -2, legR: 2, guard: guardUp }), buildOps(kind, c, { guard: guardUp }),
-        buildOps(kind, c, { legL: 2, legR: -2, guard: guardUp }), buildOps(kind, c, { guard: guardUp })
+        buildOps(kind, c, { legL: -2, legR: 2, guard: guardUp, bob: 1 }), buildOps(kind, c, { guard: guardUp, bob: 0 }),
+        buildOps(kind, c, { legL: 2, legR: -2, guard: guardUp, bob: 1 }), buildOps(kind, c, { guard: guardUp, bob: 0 })
       ],
       attackLight: [buildOps(kind, c, { armFwd: 0.3, lean: 1 }), buildOps(kind, c, { armFwd: 1, lean: 2 }), buildOps(kind, c, { armFwd: 0.4, lean: 1 })],
       attackHeavy: [buildOps(kind, c, { armFwd: 0.1, lean: -1, crouch: 1 }), buildOps(kind, c, { armFwd: 1.3, lean: 3 }), buildOps(kind, c, { armFwd: 0.6, lean: 1 })],
@@ -496,30 +569,43 @@
       ctx.fillRect(x0 + i * (w + gap), y0, w, h);
     }
   }
+  /* Parallax fix (audit item #3): every band was a near-black flat fill or a <=0.35-alpha
+   * stroke — essentially invisible against the lane. Rebuilt with the bold GENESIS ramp +
+   * paletteShade bands so each layer reads as a real saturated Genesis-arcade skyline. */
   var parallax = makeParallax([
     { speed: 0.10, tileWidth: 170, draw: function (ctx, x) {
-      ctx.fillStyle = paletteNearest(HOUSE.dim); ctx.fillRect(x, 150, 150, 100);
-      ctx.fillStyle = paletteNearest(HOUSE.violet); ctx.fillRect(x + 20, 110, 40, 140);
-      ctx.fillStyle = HOUSE.gold; ctx.globalAlpha = 0.7;
-      ctx.fillRect(x + 30, 130, 4, 4); ctx.fillRect(x + 42, 150, 4, 4); ctx.fillRect(x + 100, 175, 4, 4);
-      ctx.globalAlpha = 1;
+      // far skyline — saturated silhouette blocks + a warm horizon glow band + brighter/denser windows.
+      ctx.fillStyle = "rgba(255,204,51,0.22)"; ctx.fillRect(x, 196, 170, 10);
+      ctx.fillStyle = paletteShade(HOUSE.violet, -0.05); ctx.fillRect(x + 8, 132, 62, 120);
+      ctx.fillStyle = paletteShade(HOUSE.magenta, -0.1); ctx.fillRect(x + 82, 96, 74, 156);
+      windowRow(ctx, x + 16, 148, 4, 10, 12, 8, HOUSE.gold, paletteShade(HOUSE.violet, -0.3), 0.55);
+      windowRow(ctx, x + 90, 112, 6, 10, 12, 6, HOUSE.cyan, paletteShade(HOUSE.magenta, -0.3), 0.45);
     } },
     { speed: 0.28, tileWidth: 130, draw: function (ctx, x) {
-      ctx.fillStyle = "#1a0e3d"; ctx.fillRect(x, 190, 118, 110);
-      windowRow(ctx, x + 8, 205, 5, 12, 14, 6, HOUSE.gold, "#241154", 0.35);
-      windowRow(ctx, x + 8, 235, 5, 12, 14, 6, HOUSE.cyan, "#241154", 0.2);
-      ctx.fillStyle = HOUSE.magenta; ctx.globalAlpha = 0.55; ctx.fillRect(x + 92, 196, 5, 40); ctx.globalAlpha = 1;
+      // mid tenement facades — bold saturated base (was flat #1a0e3d) + a rooftop neon-sign
+      // silhouette + brighter/denser window lights.
+      ctx.fillStyle = paletteShade(GENESIS[10], -0.15); ctx.fillRect(x, 186, 118, 114);
+      ctx.fillStyle = paletteShade(GENESIS[4], -0.1); ctx.fillRect(x + 4, 176, 20, 12);
+      windowRow(ctx, x + 8, 202, 5, 12, 14, 6, HOUSE.gold, paletteShade(GENESIS[10], -0.35), 0.5);
+      windowRow(ctx, x + 8, 232, 5, 12, 14, 6, HOUSE.cyan, paletteShade(GENESIS[10], -0.35), 0.32);
+      ctx.fillStyle = HOUSE.magenta; ctx.globalAlpha = 0.85; ctx.fillRect(x + 92, 192, 6, 44); ctx.globalAlpha = 1;
     } },
     { speed: 0.50, tileWidth: 95, draw: function (ctx, x) {
-      ctx.strokeStyle = "rgba(255,47,185,0.35)"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x + 10, 240); ctx.lineTo(x + 10, 296); ctx.lineTo(x + 34, 296); ctx.lineTo(x + 34, 250); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(x + 10, 268); ctx.lineTo(x + 34, 268); ctx.stroke();
-      if (Math.random() < 0.02) { ctx.fillStyle = HOUSE.cyan; ctx.globalAlpha = 0.5; ctx.fillRect(x + 50, 244, 22, 8); ctx.globalAlpha = 1; }
+      // foreground fire-escape — now a FILLED silhouette with a lit rail edge (was a thin
+      // 0.35-alpha stroke, effectively invisible against the lane).
+      ctx.fillStyle = paletteShade(HOUSE.dim, -0.2); ctx.globalAlpha = 0.9;
+      ctx.fillRect(x + 8, 240, 4, 56); ctx.fillRect(x + 32, 250, 4, 46); ctx.fillRect(x + 8, 240, 28, 4); ctx.fillRect(x + 8, 268, 28, 4);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = HOUSE.magenta; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x + 8, 240); ctx.lineTo(x + 8, 296); ctx.lineTo(x + 34, 296); ctx.lineTo(x + 34, 250); ctx.stroke();
+      if (Math.random() < 0.02) { ctx.fillStyle = HOUSE.cyan; ctx.globalAlpha = 0.75; ctx.fillRect(x + 50, 244, 22, 8); ctx.globalAlpha = 1; }
     } },
     { speed: 1.0, tileWidth: 60, draw: function (ctx, x) {
-      ctx.fillStyle = "#0c0524"; ctx.fillRect(x, STREET_BOTTOM, 60, H - STREET_BOTTOM);
-      ctx.strokeStyle = "rgba(49,224,255,0.18)"; ctx.lineWidth = 1;
+      // street floor — brighter saturated slab (was near-black #0c0524) + a lit seam + a gold light spill.
+      ctx.fillStyle = paletteShade(HOUSE.bg1, -0.05); ctx.fillRect(x, STREET_BOTTOM, 60, H - STREET_BOTTOM);
+      ctx.strokeStyle = "rgba(49,224,255,0.4)"; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(x + 30, STREET_BOTTOM); ctx.lineTo(x + 30, H); ctx.stroke();
+      ctx.fillStyle = "rgba(255,204,51,0.10)"; ctx.fillRect(x, STREET_BOTTOM, 60, 6);
     } }
   ]);
 
